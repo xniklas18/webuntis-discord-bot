@@ -58,12 +58,15 @@ let lastSignature = '';
 // Looking up who takes part logs into every linked account, so it is repeated only when the EVA hours change or after 30 minutes
 let participantCache: { at: number; sig: string; map: Map<string, string[]> } | null = null;
 
+const isCancelled = (l: Lesson): boolean => l.code === 'cancelled';
+
+// Both count: EVA hours and cancelled lessons (Entfall)
 const evaLessons = (lessons: Lesson[]): Lesson[] =>
   lessons
-    .filter((l) => isEigenverantwortlichesArbeiten(l) && l.code !== 'cancelled')
+    .filter((l) => isCancelled(l) || isEigenverantwortlichesArbeiten(l))
     .sort((a, b) => a.date - b.date || a.startTime - b.startTime);
 
-const lessonKey = (l: Lesson): string => `${l.date}-${l.startTime}-${l.endTime}-${l.su?.[0]?.name}-${l.te?.[0]?.orgid ?? l.te?.[0]?.name}`;
+const lessonKey = (l: Lesson): string => `${l.date}-${l.startTime}-${l.endTime}-${l.su?.[0]?.name}-${l.te?.[0]?.orgid ?? l.te?.[0]?.name}-${isCancelled(l) ? 'x' : 'e'}`;
 const signature = (eva: EvaHour[] | null): string => JSON.stringify((eva || []).map((h) => [lessonKey(h.lesson), h.users]));
 
 async function computeVisible(client: Client, guildId: string): Promise<EvaHour[] | null> {
@@ -87,21 +90,21 @@ async function computeVisible(client: Client, guildId: string): Promise<EvaHour[
   return rawEva.map((lesson) => ({ lesson, users: (map.get(lessonKey(lesson)) || []).filter((id) => members.has(id)) })).filter((h) => h.users.length);
 }
 
-/** EVA hours per day (sorted by day) as embed fields. */
+/** EVA hours and cancelled lessons per day (sorted by day) as embed fields. */
 export function evaFields(eva: EvaHour[] | null): Array<{ name: string; value: string }> {
-  if (eva === null) return [{ name: 'Eigenverantwortliches Arbeiten', value: 'Wird geladen …' }];
-  if (!eva.length) return [{ name: 'Eigenverantwortliches Arbeiten', value: 'Diese Woche keine EVA-Stunden.' }];
+  if (eva === null) return [{ name: 'EVA und Entfall', value: 'Wird geladen …' }];
+  if (!eva.length) return [{ name: 'EVA und Entfall', value: 'Diese Woche keine EVA-Stunden und kein Entfall.' }];
   const days = new Map<number, EvaHour[]>();
   for (const h of [...eva].sort((a, b) => a.lesson.date - b.lesson.date || a.lesson.startTime - b.lesson.startTime)) {
     days.set(h.lesson.date, [...(days.get(h.lesson.date) || []), h]);
   }
   return [...days].slice(0, 7).map(([date, list]) => ({
-    name: `EVA · ${dayLabel(date)}`,
+    name: dayLabel(date),
     value: list
       .map(({ lesson: l, users }) => {
         const teacher = l.te?.[0]?.orgid ? teacherName(l.te[0].orgid, true) : '';
         const who = users.length > 6 ? `${users.length} Personen` : users.map((id) => `<@${id}>`).join(' ');
-        return `${untisTimeToTimeString(l.startTime)}–${untisTimeToTimeString(l.endTime)} · **${subjectName(l.su?.[0]?.name || '?')}**${teacher ? ` · ${teacher}` : ''}\n${who}`;
+        return `${untisTimeToTimeString(l.startTime)}–${untisTimeToTimeString(l.endTime)} · **${subjectName(l.su?.[0]?.name || '?')}**${teacher ? ` · ${teacher}` : ''} · ${isCancelled(l) ? '❌ Entfall' : 'EVA'}\n${who}`;
       })
       .join('\n')
       .slice(0, 1000),
@@ -112,7 +115,7 @@ export function panelMessage(eva: EvaHour[] | null = visibleEva) {
   const embed = new EmbedBuilder()
     .setTitle('Schulübersicht')
     .setColor(COLORS.panel)
-    .setDescription('Hier steht, wann diese Woche Eigenverantwortliches Arbeiten ist. Mit den Knöpfen siehst du deine eigenen Daten, die Antwort sieht nur du.')
+    .setDescription('Hier stehen diese Woche EVA und Entfall. Mit den Knöpfen siehst du deine eigenen Daten, die Antwort sieht nur du.')
     .addFields(evaFields(eva))
     .setFooter({ text: `Stand ${berlinTime()} Uhr · der Channel wird täglich um 0 Uhr geleert` });
   const button = (id: string, label: string, style = ButtonStyle.Secondary) =>

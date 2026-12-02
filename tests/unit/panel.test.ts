@@ -9,17 +9,19 @@ describe('panel', () => {
   });
 
   it('lists EVA hours sorted by day with the users, and says so when there are none', () => {
-    const lesson = (date: number, startTime: number) =>
-      ({ date, startTime, endTime: startTime + 135, su: [{ name: 'M' }], te: [{ name: 'X' }], code: 'irregular' }) as unknown as Lesson;
+    const lesson = (date: number, startTime: number, code = 'irregular') =>
+      ({ date, startTime, endTime: startTime + 135, su: [{ name: 'M' }], te: [{ name: 'X' }], code }) as unknown as Lesson;
     const fields = evaFields([
       { lesson: lesson(20261204, 800), users: ['111'] },
       { lesson: lesson(20261203, 1000), users: ['111', '222'] },
-      { lesson: lesson(20261203, 800), users: ['222'] },
+      { lesson: lesson(20261203, 800, 'cancelled'), users: ['222'] },
     ]);
-    expect(fields.map((f) => f.name.replace('.,', ',').replace(',', ''))).toEqual(['EVA · Do 03.12.', 'EVA · Fr 04.12.']);
+    expect(fields.map((f) => f.name.replace('.,', ',').replace(',', ''))).toEqual(['Do 03.12.', 'Fr 04.12.']);
+    expect(fields[0].value).toContain('Entfall');
+    expect(fields[0].value).toContain('EVA');
     expect(fields[0].value.indexOf('08:00')).toBeLessThan(fields[0].value.indexOf('10:00'));
     expect(fields[0].value).toContain('<@222>');
-    expect(evaFields([])[0].value).toContain('keine EVA');
+    expect(evaFields([])[0].value).toContain('kein Entfall');
     expect(evaFields(null)[0].value).toContain('geladen');
   });
 
