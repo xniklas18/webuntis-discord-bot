@@ -6,7 +6,7 @@ import {
 } from 'discord.js';
 import { Lesson } from 'webuntis';
 import { getLinkedAccount } from './userStore';
-import { isEigenverantwortlichesArbeiten } from './participants';
+import { findCourseParticipants, isEigenverantwortlichesArbeiten } from './participants';
 import { berlinTime, dayLabel, dayNumber } from './untisData';
 import { subjectName, teacherName, untisTimeToTimeString } from './utils/untis';
 
@@ -45,37 +45,70 @@ async function savePanel(config: PanelConfig | null): Promise<void> {
   await rename(temporary, panelFile());
 }
 
-// --- EVA of the week (class timetable, shared by everyone) ---
-let currentEva: Lesson[] | null = null;
+// --- EVA of the week: class timetable, only hours that concern linked users who are members of the panel guild ---
+export interface EvaHour {
+  lesson: Lesson;
+  users: string[];
+}
+
+let rawEva: Lesson[] | null = null;
+let weekRange: [Date, Date] | null = null;
+let visibleEva: EvaHour[] | null = null;
 let lastSignature = '';
+// Looking up who takes part logs into every linked account, so it is repeated only when the EVA hours change or after 30 minutes
+let participantCache: { at: number; sig: string; map: Map<string, string[]> } | null = null;
 
 const evaLessons = (lessons: Lesson[]): Lesson[] =>
   lessons
     .filter((l) => isEigenverantwortlichesArbeiten(l) && l.code !== 'cancelled')
     .sort((a, b) => a.date - b.date || a.startTime - b.startTime);
 
-const signature = (eva: Lesson[] | null): string =>
-  JSON.stringify((eva || []).map((l) => [l.date, l.startTime, l.endTime, l.su?.[0]?.name, l.te?.[0]?.orgid ?? l.te?.[0]?.name]));
+const lessonKey = (l: Lesson): string => `${l.date}-${l.startTime}-${l.endTime}-${l.su?.[0]?.name}-${l.te?.[0]?.orgid ?? l.te?.[0]?.name}`;
+const signature = (eva: EvaHour[] | null): string => JSON.stringify((eva || []).map((h) => [lessonKey(h.lesson), h.users]));
 
-/** EVA hours per day as embed fields. */
-export function evaFields(eva: Lesson[] | null): Array<{ name: string; value: string }> {
+async function computeVisible(client: Client, guildId: string): Promise<EvaHour[] | null> {
+  if (!rawEva || !weekRange) return null;
+  const sig = rawEva.map(lessonKey).join('|');
+  if (!participantCache || participantCache.sig !== sig || Date.now() - participantCache.at > 30 * 60 * 1000) {
+    const map = await findCourseParticipants(rawEva.map((lesson) => ({ key: lessonKey(lesson), lesson })), weekRange[0], weekRange[1]);
+    participantCache = { at: Date.now(), sig, map };
+  }
+  const map = participantCache.map;
+  const guild = client.guilds.cache.get(guildId);
+  const ids = [...new Set([...map.values()].flat())];
+  let members = new Set<string>();
+  if (guild && ids.length) {
+    try {
+      members = new Set((await guild.members.fetch({ user: ids })).keys());
+    } catch {
+      members = new Set(ids.filter((id) => guild.members.cache.has(id)));
+    }
+  }
+  return rawEva.map((lesson) => ({ lesson, users: (map.get(lessonKey(lesson)) || []).filter((id) => members.has(id)) })).filter((h) => h.users.length);
+}
+
+/** EVA hours per day (sorted by day) as embed fields. */
+export function evaFields(eva: EvaHour[] | null): Array<{ name: string; value: string }> {
   if (eva === null) return [{ name: 'Eigenverantwortliches Arbeiten', value: 'Wird geladen …' }];
   if (!eva.length) return [{ name: 'Eigenverantwortliches Arbeiten', value: 'Diese Woche keine EVA-Stunden.' }];
-  const days = new Map<number, Lesson[]>();
-  for (const l of eva) days.set(l.date, [...(days.get(l.date) || []), l]);
+  const days = new Map<number, EvaHour[]>();
+  for (const h of [...eva].sort((a, b) => a.lesson.date - b.lesson.date || a.lesson.startTime - b.lesson.startTime)) {
+    days.set(h.lesson.date, [...(days.get(h.lesson.date) || []), h]);
+  }
   return [...days].slice(0, 7).map(([date, list]) => ({
     name: `EVA · ${dayLabel(date)}`,
     value: list
-      .map((l) => {
+      .map(({ lesson: l, users }) => {
         const teacher = l.te?.[0]?.orgid ? teacherName(l.te[0].orgid, true) : '';
-        return `${untisTimeToTimeString(l.startTime)}–${untisTimeToTimeString(l.endTime)} · **${subjectName(l.su?.[0]?.name || '?')}**${teacher ? ` · ${teacher}` : ''}`;
+        const who = users.length > 6 ? `${users.length} Personen` : users.map((id) => `<@${id}>`).join(' ');
+        return `${untisTimeToTimeString(l.startTime)}–${untisTimeToTimeString(l.endTime)} · **${subjectName(l.su?.[0]?.name || '?')}**${teacher ? ` · ${teacher}` : ''}\n${who}`;
       })
       .join('\n')
       .slice(0, 1000),
   }));
 }
 
-export function panelMessage(eva: Lesson[] | null = currentEva) {
+export function panelMessage(eva: EvaHour[] | null = visibleEva) {
   const embed = new EmbedBuilder()
     .setTitle('Schulübersicht')
     .setColor(COLORS.panel)
@@ -102,10 +135,14 @@ export function panelMessage(eva: Lesson[] | null = currentEva) {
   };
 }
 
-/** Called after every timetable poll: remembers the EVA hours and edits the panel when they changed. */
-export async function updatePanelEva(client: Client, lessons: Lesson[]): Promise<void> {
-  currentEva = evaLessons(lessons);
-  const sig = signature(currentEva);
+/** Called after every timetable poll: remembers the EVA hours and edits the panel when what it shows changed. */
+export async function updatePanelEva(client: Client, lessons: Lesson[], start: Date, end: Date): Promise<void> {
+  rawEva = evaLessons(lessons);
+  weekRange = [start, end];
+  const panel = await getPanel();
+  if (!panel) return;
+  visibleEva = await computeVisible(client, panel.guildId);
+  const sig = signature(visibleEva);
   if (sig === lastSignature) return;
   lastSignature = sig;
   await refreshPanel(client);
@@ -165,8 +202,10 @@ export async function setPanel(client: Client, guildId: string, channelId: strin
   const channel = await client.channels.fetch(channelId);
   if (!channel || channel.type !== ChannelType.GuildText) throw new Error('Channel nicht gefunden');
   const old = await getPanel();
-  const message = await channel.send({ ...panelMessage(), allowedMentions: { parse: [] } });
-  lastSignature = signature(currentEva);
+  // The EVA part is filled by the next timetable poll (a lookup of all accounts takes too long for this request)
+  visibleEva = null;
+  lastSignature = '';
+  const message = await channel.send({ ...panelMessage(null), allowedMentions: { parse: [] } });
   const config = { guildId, channelId, messageId: message.id };
   await savePanel(config);
   await deleteOld(client, old);

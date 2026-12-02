@@ -87,7 +87,7 @@ export async function watchForChanges(
     );
 
     // EVA hours of the week for the panel (edits it only when they changed)
-    updatePanelEva(discordClient, currentState).catch(() => console.error('EVA im Panel konnte nicht aktualisiert werden.'));
+    updatePanelEva(discordClient, currentState, startOfWeek, endOfWeek).catch(() => console.error('EVA im Panel konnte nicht aktualisiert werden.'));
 
     // Detect changes (the first poll only records the state)
     const differences = previousState === null ? undefined : diff(previousState, currentState);
