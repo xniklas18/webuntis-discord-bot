@@ -139,5 +139,5 @@ export function scenarioNotify(scenario: Scenario) {
     scenario === 'entfall'
       ? [{ time: '08:00–09:35', subject: 'Mathematik', change: 'entfall', detail: 'entfällt' }]
       : [{ time: '08:00–09:35', subject: 'Mathematik', change: 'eva', detail: 'EVA' }];
-  return { title: 'Vertretungsplan: Heute', text: items.map((i) => `${i.time} ${i.subject}: ${i.detail}`).join('\n'), kind: 'vertretung', items };
+  return { title: 'Ausfall und EVA: Heute', text: items.map((i) => `${i.time} ${i.subject}: ${i.detail}`).join('\n'), kind: 'vertretung', items };
 }
