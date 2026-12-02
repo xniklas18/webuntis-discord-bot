@@ -4,6 +4,7 @@ import cookieSession from 'cookie-session';
 import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
 import { WebUntis } from 'webuntis';
+import { NotifyItem, SCENARIOS, Scenario } from './embeds';
 import { encryptPassword, getCompletedHomeworkIds, getLinkedAccount, removeLinkedAccount, saveLinkedAccount, setHomeworkCompleted, setPrefs } from './userStore';
 
 type WebSession = {
@@ -56,6 +57,8 @@ function requireCsrf(req: Request, res: Response): boolean {
 export interface NotifyPayload {
   title: string;
   text: string;
+  kind?: string;
+  items?: NotifyItem[];
   link?: string;
   filename?: string;
   pdf?: Buffer;
@@ -64,12 +67,29 @@ export interface NotifyPayload {
 
 const BASE = '/bot-settings';
 
+const CHANGES = ['entfall', 'vertretung', 'raum'];
+
+/** Structured lines of a notification, cut to sane sizes; anything else is dropped. */
+function cleanItems(value: unknown): NotifyItem[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const str = (v: unknown, n: number) => (typeof v === 'string' ? v.slice(0, n) : undefined);
+  const items = value.slice(0, 30).flatMap((raw): NotifyItem[] => {
+    const i = (raw || {}) as Record<string, unknown>;
+    const subject = str(i.subject, 80);
+    if (!subject) return [];
+    const change = typeof i.change === 'string' && CHANGES.includes(i.change) ? (i.change as NotifyItem['change']) : undefined;
+    return [{ subject, time: str(i.time, 20), change, detail: str(i.detail, 200), text: str(i.text, 200) }];
+  });
+  return items.length ? items : undefined;
+}
+
 export interface PanelApi {
   guilds(): Array<{ id: string; name: string }>;
   channels(guildId: string): Promise<Array<{ id: string; name: string }>>;
   get(): Promise<{ guildId: string; channelId: string; messageId: string } | null>;
   set(guildId: string, channelId: string): Promise<{ guildId: string; channelId: string; messageId: string }>;
   remove(): Promise<void>;
+  test(scenario: Scenario, userId: string): Promise<unknown>;
 }
 
 export async function startUserManagementWeb(
@@ -148,6 +168,14 @@ export async function startUserManagementWeb(
       }
       res.json({ panel: await panelApi.set(guildId, channelId) });
     }));
+    app.post('/internal/test', panelLimit, express.json({ limit: '10kb' }), guard(async (req, res) => {
+      const { scenario, userId } = (req.body || {}) as { scenario?: unknown; userId?: unknown };
+      if (!SCENARIOS.includes(scenario as Scenario) || typeof userId !== 'string' || !snowflake.test(userId)) {
+        res.status(400).json({ error: 'invalid payload' });
+        return;
+      }
+      res.json({ messages: await panelApi.test(scenario as Scenario, userId) });
+    }));
     app.delete('/internal/panel', panelLimit, guard(async (_req, res) => { await panelApi.remove(); res.json({ ok: true }); }));
   }
   if (notifyToken && onNotify) {
@@ -161,6 +189,8 @@ export async function startUserManagementWeb(
       const title = typeof body.title === 'string' ? body.title.slice(0, 200) : '';
       const text = typeof body.text === 'string' ? body.text.slice(0, 3500) : '';
       const link = typeof body.link === 'string' && body.link.startsWith(publicBaseUrl + '/') ? body.link : undefined;
+      const kind = body.kind === 'vertretung' || body.kind === 'abend' ? body.kind : undefined;
+      const items = cleanItems(body.items);
       const filename = typeof body.filename === 'string' && /^[\w. -]{1,80}$/.test(body.filename) ? body.filename : 'datei.pdf';
       const pdf = typeof body.pdfBase64 === 'string' ? Buffer.from(body.pdfBase64, 'base64') : undefined;
       if (!title || !text || (pdf && pdf.length > 8 * 1024 * 1024)) {
@@ -168,7 +198,7 @@ export async function startUserManagementWeb(
         return;
       }
       try {
-        await onNotify({ title, text, link, filename, pdf, userId });
+        await onNotify({ title, text, link, filename, pdf, userId, kind, items });
         res.json({ ok: true });
       } catch {
         console.error('Benachrichtigung konnte nicht gesendet werden.');

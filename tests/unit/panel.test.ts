@@ -10,7 +10,7 @@ describe('panel', () => {
 
   it('lists EVA hours sorted by day with the users, and says so when there are none', () => {
     const lesson = (date: number, startTime: number, code = 'irregular') =>
-      ({ date, startTime, endTime: startTime + 135, su: [{ name: 'M' }], te: [{ name: 'X' }], code }) as unknown as Lesson;
+      ({ date, startTime, endTime: startTime + 135, su: [{ name: 'M' }], te: [{ name: 'X' }], code, substText: 'Eigenverantwortliches Arbeiten' }) as unknown as Lesson;
     const fields = evaFields([
       { lesson: lesson(20261204, 800), users: ['111'] },
       { lesson: lesson(20261203, 1000), users: ['111', '222'] },

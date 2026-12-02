@@ -4,7 +4,8 @@ import {
 import { LinkedAccount, Prefs, getLinkedAccount, setHomeworkCompleted, setPrefs } from './userStore';
 import { addDays, dayLabel, dayNumber, getAbsences, getLessons, getOpenHomework, withUntis } from './untisData';
 import { dayText, homeworkText, hwButtons } from './features';
-import { COLORS, PANEL_PREFIX, handlePanelButton } from './panel';
+import { PANEL_PREFIX, handlePanelButton } from './panel';
+import { COLORS, frame } from './embeds';
 
 export const commands = [
   new SlashCommandBuilder().setName('ping').setDescription('Prüft, ob der Bot erreichbar ist.'),
@@ -48,7 +49,7 @@ export async function sendData(
 ): Promise<void> {
   try {
     const now = new Date();
-    const embed = new EmbedBuilder().setColor(COLORS.info);
+    const embed = frame(COLORS.info);
     let components: ActionRowBuilder<ButtonBuilder>[] = [];
     await withUntis(account, async (untis) => {
       if (name === 'stundenplan') {

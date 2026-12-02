@@ -1,7 +1,7 @@
 import { Lesson, WebUntis } from 'webuntis';
 import dotenv from 'dotenv';
 dotenv.config();
-import { AttachmentBuilder, EmbedBuilder, TextChannel, Client } from 'discord.js';
+import { AttachmentBuilder, TextChannel, Client } from 'discord.js';
 import { diff, Diff } from 'deep-diff';
 
 import {
@@ -16,8 +16,9 @@ import { findCourseParticipants, isEigenverantwortlichesArbeiten } from './parti
 import { getLinkedAccount } from './userStore';
 import { NotifyPayload, startUserManagementWeb } from './web';
 import { commands, handleInteraction } from './commands';
+import { changeEmbeds, notifyEmbed } from './embeds';
 import { startJobs } from './features';
-import { getPanel, listChannels, listGuilds, removePanel, setPanel, startPanelJobs, updatePanelEva } from './panel';
+import { getPanel, listChannels, listGuilds, removePanel, sendScenario, setPanel, startPanelJobs, updatePanelEva } from './panel';
 
 // Environment variables
 const SCHOOL = process.env.WEBUNTIS_SCHOOL || '';
@@ -138,27 +139,13 @@ export async function watchForChanges(
         ].slice(0, 100);
         const mentionAllowlist = new Set(mentionIds);
 
-        const descriptions = relevant.map(([key, change]) => {
-          const users = isEigenverantwortlichesArbeiten(change.lesson)
-            ? (usersByLesson.get(key) || []).filter((id) => mentionAllowlist.has(id))
-            : [];
-          return change.details + (users.length ? `\n\n👥 ${users.map((id) => `<@${id}>`).join(' ')}` : '');
-        });
-
-        if (descriptions.length) {
-          const embed = new EmbedBuilder()
-            .setTitle('📅 Stundenplanänderung')
-            .setDescription(descriptions.join('\n\n').slice(0, 4000))
-            .setTimestamp()
-            .setColor('#9b59b6') // Purple
-            .setFooter({ text: 'WebUntis • Stundenplan-Bot' })
-            .setAuthor({
-              name: 'Neue Änderung erkannt',
-              iconURL: 'https://cdn-icons-png.flaticon.com/512/1828/1828490.png', // Bell icon
-            });
-
-          await channel.send({ embeds: [embed], allowedMentions: { parse: [], users: mentionIds } });
-        }
+        const chunks = changeEmbeds(
+          relevant.map(([key, change]) => ({
+            lesson: change.lesson,
+            users: isEigenverantwortlichesArbeiten(change.lesson) ? (usersByLesson.get(key) || []).filter((id) => mentionAllowlist.has(id)) : [],
+          }))
+        );
+        for (const embeds of chunks) await channel.send({ embeds, allowedMentions: { parse: [], users: mentionIds } });
       }
 
       previousState = currentState;
@@ -180,14 +167,8 @@ async function sendOwnerNotification(payload: NotifyPayload): Promise<void> {
   if (!userId) throw new Error('Kein Empfänger');
   if (payload.userId && !(await getLinkedAccount(payload.userId))) throw new Error('Empfänger nicht verbunden');
   const user = await client.users.fetch(userId);
-  const embed = new EmbedBuilder()
-    .setTitle(payload.title)
-    .setDescription(payload.text)
-    .setColor('#5865f2')
-    .setTimestamp();
-  if (payload.link) embed.setURL(payload.link);
   await user.send({
-    embeds: [embed],
+    embeds: [notifyEmbed(payload)],
     files: payload.pdf
       ? [new AttachmentBuilder(payload.pdf, { name: payload.filename || 'datei.pdf' })]
       : [],
@@ -211,6 +192,7 @@ if (require.main === module) {
     get: getPanel,
     set: (guildId, channelId) => setPanel(client, guildId, channelId),
     remove: () => removePanel(client),
+    test: (scenario, userId) => sendScenario(client, scenario, userId),
   });
   startJobs(client);
   startPanelJobs(client);

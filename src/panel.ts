@@ -6,6 +6,7 @@ import {
 } from 'discord.js';
 import { Lesson } from 'webuntis';
 import { getLinkedAccount } from './userStore';
+import { COLORS, Scenario, changeEmbeds, classify, frame, kindIcon, kindLabel, notifyEmbed, scenarioLessons, scenarioNotify } from './embeds';
 import { findCourseParticipants, isEigenverantwortlichesArbeiten } from './participants';
 import { berlinTime, dayLabel, dayNumber } from './untisData';
 import { subjectName, teacherName, untisTimeToTimeString } from './utils/untis';
@@ -13,13 +14,6 @@ import { subjectName, teacherName, untisTimeToTimeString } from './utils/untis';
 /** Panel in the channel: shared EVA week on top, buttons below. Every answer to a button is private to the person who clicked. */
 export const PANEL_PREFIX = 'panel:';
 
-export const COLORS = {
-  panel: '#6366f1',
-  info: '#3b82f6',
-  homework: '#f59e0b',
-  good: '#22c55e',
-  bad: '#ef4444',
-} as const;
 
 export interface PanelConfig {
   guildId: string;
@@ -104,7 +98,8 @@ export function evaFields(eva: EvaHour[] | null): Array<{ name: string; value: s
       .map(({ lesson: l, users }) => {
         const teacher = l.te?.[0]?.orgid ? teacherName(l.te[0].orgid, true) : '';
         const who = users.length > 6 ? `${users.length} Personen` : users.map((id) => `<@${id}>`).join(' ');
-        return `${untisTimeToTimeString(l.startTime)}–${untisTimeToTimeString(l.endTime)} · **${subjectName(l.su?.[0]?.name || '?')}**${teacher ? ` · ${teacher}` : ''} · ${isCancelled(l) ? '❌ Entfall' : 'EVA'}\n${who}`;
+        const kind = classify(l);
+        return `${kindIcon(kind)} \`${untisTimeToTimeString(l.startTime)}–${untisTimeToTimeString(l.endTime)}\` **${subjectName(l.su?.[0]?.name || '?')}**${teacher ? ` · ${teacher}` : ''} · ${kindLabel(kind)}\n${who}`;
       })
       .join('\n')
       .slice(0, 1000),
@@ -112,9 +107,9 @@ export function evaFields(eva: EvaHour[] | null): Array<{ name: string; value: s
 }
 
 export function panelMessage(eva: EvaHour[] | null = visibleEva) {
-  const embed = new EmbedBuilder()
+  const anyCancelled = (eva || []).some((h) => isCancelled(h.lesson));
+  const embed = frame(anyCancelled ? COLORS.bad : COLORS.panel)
     .setTitle('Schulübersicht')
-    .setColor(COLORS.panel)
     .setDescription('Hier stehen diese Woche EVA und Entfall. Mit den Knöpfen siehst du deine eigenen Daten, die Antwort sieht nur du.')
     .addFields(evaFields(eva))
     .setFooter({ text: `Stand ${berlinTime()} Uhr · der Channel wird täglich um 0 Uhr geleert` });
@@ -256,6 +251,33 @@ export function startPanelJobs(client: Client): void {
   }, 20_000);
 }
 
+/** Admin test: sends the scenario as DMs and returns what was sent, so the website can show a preview. */
+export async function sendScenario(client: Client, scenario: Scenario, userId: string) {
+  const lessons = scenarioLessons(scenario);
+  const user = await client.users.fetch(userId);
+  const none: ActionRowBuilder<ButtonBuilder>[] = [];
+  const messages = [
+    ...changeEmbeds(lessons.map((lesson) => ({ lesson, users: classify(lesson) === 'eva' ? [userId] : [] }))).map((embeds) => ({
+      title: 'Stundenplan-Änderung im Channel',
+      embeds,
+      components: none,
+    })),
+    {
+      title: 'Panel im Channel',
+      ...panelMessage(lessons.filter((l) => ['entfall', 'eva'].includes(classify(l))).map((lesson) => ({ lesson, users: [userId] }))),
+    },
+    { title: 'Nachricht von der Website (DM)', embeds: [notifyEmbed(scenarioNotify(scenario))], components: none },
+  ];
+  for (const m of messages) {
+    await user.send({ content: `**Test · ${m.title}**`, embeds: m.embeds, components: m.components, allowedMentions: { parse: [] } });
+  }
+  return messages.map((m) => ({
+    title: m.title,
+    embeds: m.embeds.map((e) => e.toJSON()),
+    buttons: m.components.flatMap((row) => row.toJSON().components.map((c) => (c as { label?: string }).label || '')),
+  }));
+}
+
 export interface Overview {
   linked: boolean;
   setup?: boolean;
@@ -270,7 +292,7 @@ const lines = (items: string[], empty: string) => (items.length ? items.join('\n
 /** The private answer: three sections, absences in red when something is open. */
 export function overviewEmbed(o: Overview): EmbedBuilder {
   const open = o.absences || [];
-  return new EmbedBuilder()
+  return frame()
     .setTitle('Deine Übersicht')
     .setColor(open.length ? COLORS.bad : COLORS.good)
     .addFields(
