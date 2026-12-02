@@ -1,10 +1,10 @@
 import {
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, Client, EmbedBuilder, Interaction, MessageFlags, SlashCommandBuilder,
+  ActionRowBuilder, ButtonBuilder, ButtonInteraction, ButtonStyle, ChatInputCommandInteraction, Client, EmbedBuilder, Interaction, MessageFlags, SlashCommandBuilder,
 } from 'discord.js';
-import { Prefs, getLinkedAccount, setHomeworkCompleted, setPrefs } from './userStore';
+import { LinkedAccount, Prefs, getLinkedAccount, setHomeworkCompleted, setPrefs } from './userStore';
 import { addDays, dayLabel, dayNumber, getAbsences, getLessons, getOpenHomework, withUntis } from './untisData';
 import { dayText, homeworkText, hwButtons } from './features';
-import { PANEL_BUTTON, handlePanelButton } from './panel';
+import { COLORS, PANEL_PREFIX, handlePanelButton } from './panel';
 
 export const commands = [
   new SlashCommandBuilder().setName('ping').setDescription('Prüft, ob der Bot erreichbar ist.'),
@@ -19,8 +19,8 @@ export const commands = [
   new SlashCommandBuilder().setName('einstellungen').setDescription('Morgen-Zusammenfassung und Erinnerung ein- oder ausschalten'),
 ];
 
-const EPHEMERAL = MessageFlags.Ephemeral;
-const connectHint = () => `Verbinde zuerst dein WebUntis-Konto: ${process.env.PUBLIC_BASE_URL || ''}/bot-settings`;
+export const EPHEMERAL = MessageFlags.Ephemeral;
+export const connectHint = () => `Verbinde zuerst dein WebUntis-Konto: ${process.env.PUBLIC_BASE_URL || ''}/bot-settings`;
 
 function prefsMessage(prefs: Prefs) {
   const button = (key: keyof Prefs, label: string) =>
@@ -37,6 +37,67 @@ function prefsMessage(prefs: Prefs) {
       ),
     ],
   };
+}
+
+/** Timetable, homework or absences of the account as a private reply; shared by the slash commands and the panel buttons. */
+export async function sendData(
+  interaction: ChatInputCommandInteraction | ButtonInteraction,
+  account: LinkedAccount,
+  name: 'stundenplan' | 'hausaufgaben' | 'fehlzeiten',
+  dayOffset = 0
+): Promise<void> {
+  try {
+    const now = new Date();
+    const embed = new EmbedBuilder().setColor(COLORS.info);
+    let components: ActionRowBuilder<ButtonBuilder>[] = [];
+    await withUntis(account, async (untis) => {
+      if (name === 'stundenplan') {
+        const day = addDays(now, dayOffset);
+        const n = dayNumber(day);
+        embed.setTitle(`Stundenplan ${dayLabel(n)}`).setDescription(dayText((await getLessons(untis, day, day)).filter((l) => l.date === n)));
+      } else if (name === 'hausaufgaben') {
+        const open = await getOpenHomework(untis, new Set(account.completedHomeworkIds || []));
+        embed.setColor(COLORS.homework).setTitle('Offene Hausaufgaben').setDescription(homeworkText(open).slice(0, 4000));
+        components = hwButtons(open);
+      } else {
+        const list = (await getAbsences(untis)).filter((a) => !a.late);
+        const sum = (x: typeof list) => Math.round(x.reduce((s, a) => s + a.minutes, 0) / 45);
+        const open = list.filter((a) => !a.excused);
+        embed
+          .setColor(open.length ? COLORS.bad : COLORS.good)
+          .setTitle('Fehlzeiten')
+          .setDescription(`Fehlstunden: **${sum(list)}**
+Davon unentschuldigt: **${sum(open)}**`)
+          .setFooter({ text: open.length ? 'Die Entschuldigung erstellst du auf der Website.' : 'Alles entschuldigt.' });
+      }
+    });
+    await interaction.editReply({ embeds: [embed], components });
+  } catch {
+    await interaction.editReply('WebUntis ist gerade nicht erreichbar.');
+  }
+}
+
+/** The buttons under the panel: the overview, the same views as the slash commands, and the settings. */
+async function handlePanelClick(interaction: ButtonInteraction): Promise<void> {
+  const action = interaction.customId.slice(PANEL_PREFIX.length);
+  if (action === 'overview') {
+    await handlePanelButton(interaction);
+    return;
+  }
+  const account = await getLinkedAccount(interaction.user.id);
+  if (!account) {
+    await interaction.reply({ content: connectHint(), flags: EPHEMERAL });
+    return;
+  }
+  if (action === 'prefs') {
+    await interaction.reply({ ...prefsMessage(account.prefs || {}), flags: EPHEMERAL });
+    return;
+  }
+  const views = { hw: ['hausaufgaben', 0], abs: ['fehlzeiten', 0], plan0: ['stundenplan', 0], plan1: ['stundenplan', 1] } as const;
+  const view = views[action as keyof typeof views];
+  if (!view) return;
+  await interaction.deferReply({ flags: EPHEMERAL });
+  await sendData(interaction, account, view[0], view[1]);
 }
 
 export async function handleInteraction(interaction: Interaction, client: Client): Promise<void> {
@@ -62,42 +123,17 @@ export async function handleInteraction(interaction: Interaction, client: Client
       return;
     }
 
+    if (name !== 'stundenplan' && name !== 'hausaufgaben' && name !== 'fehlzeiten') return;
     await interaction.deferReply({ flags: EPHEMERAL });
-    try {
-      const now = new Date();
-      const embed = new EmbedBuilder().setColor('#5865f2');
-      let components: ActionRowBuilder<ButtonBuilder>[] = [];
-      await withUntis(account, async (untis) => {
-        if (name === 'stundenplan') {
-          const day = addDays(now, Number(interaction.options.getString('tag') || 0));
-          const n = dayNumber(day);
-          embed.setTitle(`Stundenplan ${dayLabel(n)}`).setDescription(dayText((await getLessons(untis, day, day)).filter((l) => l.date === n)));
-        } else if (name === 'hausaufgaben') {
-          const open = await getOpenHomework(untis, new Set(account.completedHomeworkIds || []));
-          embed.setTitle('Offene Hausaufgaben').setDescription(homeworkText(open).slice(0, 4000));
-          components = hwButtons(open);
-        } else if (name === 'fehlzeiten') {
-          const list = (await getAbsences(untis)).filter((a) => !a.late);
-          const sum = (x: typeof list) => Math.round(x.reduce((s, a) => s + a.minutes, 0) / 45);
-          const open = list.filter((a) => !a.excused);
-          embed
-            .setTitle('Fehlzeiten')
-            .setDescription(`Fehlstunden: **${sum(list)}**\nDavon unentschuldigt: **${sum(open)}**`)
-            .setFooter({ text: open.length ? 'Die Entschuldigung erstellst du auf der Website.' : 'Alles entschuldigt.' });
-        }
-      });
-      await interaction.editReply({ embeds: [embed], components });
-    } catch {
-      await interaction.editReply('WebUntis ist gerade nicht erreichbar.');
-    }
+    await sendData(interaction, account, name, Number(interaction.options.getString('tag') || 0));
     return;
   }
 
   if (!interaction.isButton()) return;
   const id = interaction.customId;
 
-  if (id === PANEL_BUTTON) {
-    await handlePanelButton(interaction);
+  if (id.startsWith(PANEL_PREFIX)) {
+    await handlePanelClick(interaction);
     return;
   }
 

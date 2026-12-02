@@ -17,7 +17,7 @@ import { getLinkedAccount } from './userStore';
 import { NotifyPayload, startUserManagementWeb } from './web';
 import { commands, handleInteraction } from './commands';
 import { startJobs } from './features';
-import { getPanel, listChannels, listGuilds, removePanel, setPanel } from './panel';
+import { getPanel, listChannels, listGuilds, removePanel, setPanel, startPanelJobs, updatePanelEva } from './panel';
 
 // Environment variables
 const SCHOOL = process.env.WEBUNTIS_SCHOOL || '';
@@ -85,6 +85,9 @@ export async function watchForChanges(
     const currentState = mergeLessons(
       await untisClient.getOwnClassTimetableForRange(startOfWeek, endOfWeek)
     );
+
+    // EVA hours of the week for the panel (edits it only when they changed)
+    updatePanelEva(discordClient, currentState).catch(() => console.error('EVA im Panel konnte nicht aktualisiert werden.'));
 
     // Detect changes (the first poll only records the state)
     const differences = previousState === null ? undefined : diff(previousState, currentState);
@@ -210,5 +213,6 @@ if (require.main === module) {
     remove: () => removePanel(client),
   });
   startJobs(client);
+  startPanelJobs(client);
   watchForChanges().catch(() => console.error('WebUntis-Überwachung konnte nicht gestartet werden.'));
 }
