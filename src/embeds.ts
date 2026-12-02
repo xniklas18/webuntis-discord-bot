@@ -5,7 +5,8 @@ import { subjectName, teacherName, untisTimeToTimeString } from './utils/untis';
 import { isEigenverantwortlichesArbeiten } from './participants';
 
 /** One look for every message of the bot: colour and icon by kind, author line, time stamp. */
-export type Kind = 'entfall' | 'eva' | 'vertretung' | 'raum' | 'aenderung';
+// Only EVA hours and cancelled lessons are reported; substitutions and room changes are not
+export type Kind = 'entfall' | 'eva';
 
 export const COLORS = {
   panel: '#6366f1',
@@ -14,14 +15,12 @@ export const COLORS = {
   good: '#22c55e',
   bad: '#ef4444',
   evening: '#14b8a6',
+  eva: '#eab308',
 } as const;
 
 const KINDS: Record<Kind, { icon: string; label: string; color: string }> = {
   entfall: { icon: '❌', label: 'Entfall', color: COLORS.bad },
-  eva: { icon: '📝', label: 'EVA', color: COLORS.panel },
-  vertretung: { icon: '🔁', label: 'Vertretung', color: COLORS.homework },
-  raum: { icon: '🚪', label: 'Raumwechsel', color: COLORS.info },
-  aenderung: { icon: '📌', label: 'Änderung', color: '#8b5cf6' },
+  eva: { icon: '📝', label: 'EVA', color: COLORS.eva },
 };
 
 export const kindIcon = (kind: Kind): string => KINDS[kind].icon;
@@ -33,37 +32,24 @@ export function frame(color: string = COLORS.info): EmbedBuilder {
 }
 
 // --- Timetable changes ---
-const names = (lesson: Lesson) => ({
-  teacher: lesson.te?.[0],
-  room: lesson.ro?.[0],
-});
-
-export function classify(lesson: Lesson): Kind {
+/** The kind to report, or null for lessons that are not reported (substitutions, room changes ...). */
+export function classify(lesson: Lesson): Kind | null {
   if (lesson.code === 'cancelled') return 'entfall';
   if (isEigenverantwortlichesArbeiten(lesson)) return 'eva';
-  const { teacher, room } = names(lesson);
-  if (teacher?.orgname && teacher.name !== teacher.orgname) return 'vertretung';
-  if (room?.orgname && room.name !== room.orgname) return 'raum';
-  return 'aenderung';
+  return null;
 }
 
-function teacherLine(lesson: Lesson): string {
-  const { teacher } = names(lesson);
+const teacherLine = (lesson: Lesson): string => {
+  const teacher = lesson.te?.[0];
   if (!teacher) return '';
-  const now = teacher.orgid ? teacherName(teacher.orgid, true) || teacher.name : teacher.name;
-  return teacher.orgname && teacher.orgname !== teacher.name ? `${teacher.name} statt ${teacher.orgname}` : now;
-}
+  return (teacher.orgid ? teacherName(teacher.orgid, true) : '') || teacher.name || '';
+};
 
-function roomLine(lesson: Lesson): string {
-  const { room } = names(lesson);
-  if (!room?.name) return '';
-  return room.orgname && room.orgname !== room.name ? `${room.name} statt ${room.orgname}` : room.name;
-}
+const roomLine = (lesson: Lesson): string => lesson.ro?.[0]?.name || '';
 
 /** One embed per changed lesson. */
 export function changeEmbed(lesson: Lesson, users: string[] = []): EmbedBuilder {
-  const kind = classify(lesson);
-  const { icon, label, color } = KINDS[kind];
+  const { icon, label, color } = KINDS[classify(lesson) || 'eva'];
   const embed = frame(color)
     .setTitle(`${icon} ${label} · ${subjectName(lesson.su?.[0]?.name || '?')}`)
     .addFields(
@@ -91,7 +77,7 @@ export interface NotifyItem {
   /** Substitution alert */
   time?: string;
   subject: string;
-  change?: 'entfall' | 'vertretung' | 'raum';
+  change?: Kind;
   detail?: string;
   /** Evening summary */
   text?: string;
@@ -102,12 +88,12 @@ export function notifyEmbed(payload: { title: string; text: string; kind?: strin
   let embed: EmbedBuilder;
   if (payload.kind === 'vertretung' && items.length) {
     const cancelled = items.some((i) => i.change === 'entfall');
-    embed = frame(cancelled ? COLORS.bad : COLORS.homework)
+    embed = frame(cancelled ? COLORS.bad : COLORS.eva)
       .setTitle(payload.title)
       .setDescription(
         items
           .map((i) => {
-            const kind: Kind = i.change || 'aenderung';
+            const kind: Kind = i.change || 'eva';
             return `${kindIcon(kind)} \`${i.time || ''}\` **${i.subject}** · ${i.detail || kindLabel(kind)}`;
           })
           .join('\n')
@@ -140,27 +126,18 @@ const lesson = (over: Record<string, unknown>): Lesson =>
     ...over,
   }) as unknown as Lesson;
 
-export const SCENARIOS = ['entfall', 'eva', 'vertretung'] as const;
+export const SCENARIOS = ['entfall', 'eva'] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 export function scenarioLessons(scenario: Scenario): Lesson[] {
   if (scenario === 'entfall') return [lesson({ code: 'cancelled', substText: 'Lehrkraft erkrankt' })];
-  if (scenario === 'eva') return [lesson({ substText: 'Eigenverantwortliches Arbeiten', code: 'irregular' })];
-  return [
-    lesson({ te: [{ name: 'MÜL', orgname: 'KRA', orgid: 0 }], code: 'irregular', substText: 'Vertretung für Frau Kramer' }),
-    lesson({ startTime: 1000, endTime: 1135, su: [{ name: 'E' }], ro: [{ name: 'R 112', orgname: 'R 204' }], code: 'irregular' }),
-  ];
+  return [lesson({ substText: 'Eigenverantwortliches Arbeiten', code: 'irregular' })];
 }
 
 export function scenarioNotify(scenario: Scenario) {
   const items: NotifyItem[] =
     scenario === 'entfall'
       ? [{ time: '08:00–09:35', subject: 'Mathematik', change: 'entfall', detail: 'entfällt' }]
-      : scenario === 'eva'
-        ? [{ time: '08:00–09:35', subject: 'Mathematik', change: 'vertretung', detail: 'Eigenverantwortliches Arbeiten' }]
-        : [
-            { time: '08:00–09:35', subject: 'Mathematik', change: 'vertretung', detail: 'Vertretung (MÜL)' },
-            { time: '10:00–11:35', subject: 'Englisch', change: 'raum', detail: 'Raum R 112' },
-          ];
+      : [{ time: '08:00–09:35', subject: 'Mathematik', change: 'eva', detail: 'EVA' }];
   return { title: 'Vertretungsplan: Heute', text: items.map((i) => `${i.time} ${i.subject}: ${i.detail}`).join('\n'), kind: 'vertretung', items };
 }

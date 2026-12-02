@@ -16,7 +16,7 @@ import { findCourseParticipants, isEigenverantwortlichesArbeiten } from './parti
 import { getLinkedAccount } from './userStore';
 import { NotifyPayload, startUserManagementWeb } from './web';
 import { commands, handleInteraction } from './commands';
-import { changeEmbeds, notifyEmbed } from './embeds';
+import { changeEmbeds, classify, notifyEmbed } from './embeds';
 import { startJobs } from './features';
 import { getPanel, listChannels, listGuilds, removePanel, sendScenario, setPanel, startPanelJobs, updatePanelEva } from './panel';
 
@@ -107,6 +107,7 @@ export async function watchForChanges(
         if (lessonIndex === undefined) return;
 
         const lesson = currentState[lessonIndex];
+        if (!lesson || !classify(lesson)) return; // only EVA and cancelled lessons are reported
         if (!lesson?.te?.[0]?.orgname || !lesson.te[0].orgid) return;
         const key = `${lesson.su[0].id}-${lesson.te[0].orgid}-${lesson.date}-${lesson.startTime}-${lesson.endTime}`;
         if (changed.has(key)) return;

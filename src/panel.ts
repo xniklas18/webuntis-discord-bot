@@ -98,7 +98,7 @@ export function evaFields(eva: EvaHour[] | null): Array<{ name: string; value: s
       .map(({ lesson: l, users }) => {
         const teacher = l.te?.[0]?.orgid ? teacherName(l.te[0].orgid, true) : '';
         const who = users.length > 6 ? `${users.length} Personen` : users.map((id) => `<@${id}>`).join(' ');
-        const kind = classify(l);
+        const kind = classify(l) || 'eva';
         return `${kindIcon(kind)} \`${untisTimeToTimeString(l.startTime)}–${untisTimeToTimeString(l.endTime)}\` **${subjectName(l.su?.[0]?.name || '?')}**${teacher ? ` · ${teacher}` : ''} · ${kindLabel(kind)}\n${who}`;
       })
       .join('\n')
@@ -264,7 +264,7 @@ export async function sendScenario(client: Client, scenario: Scenario, userId: s
     })),
     {
       title: 'Panel im Channel',
-      ...panelMessage(lessons.filter((l) => ['entfall', 'eva'].includes(classify(l))).map((lesson) => ({ lesson, users: [userId] }))),
+      ...panelMessage(lessons.filter((l) => classify(l)).map((lesson) => ({ lesson, users: [userId] }))),
     },
     { title: 'Nachricht von der Website (DM)', embeds: [notifyEmbed(scenarioNotify(scenario))], components: none },
   ];

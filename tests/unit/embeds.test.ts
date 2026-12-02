@@ -1,22 +1,24 @@
 import { changeEmbed, classify, notifyEmbed, scenarioLessons, scenarioNotify, SCENARIOS } from '../../src/embeds';
 
 describe('embeds', () => {
-  it('classifies the three scenarios', () => {
+  it('reports only EVA and cancelled lessons, EVA in yellow', () => {
     expect(classify(scenarioLessons('entfall')[0])).toBe('entfall');
     expect(classify(scenarioLessons('eva')[0])).toBe('eva');
-    expect(scenarioLessons('vertretung').map(classify)).toEqual(['vertretung', 'raum']);
+    expect(changeEmbed(scenarioLessons('eva')[0]).toJSON().color).toBe(0xeab308);
+    // Substitutions and room changes are not reported
+    const substitution = { ...scenarioLessons('eva')[0], substText: 'Vertretung', te: [{ name: 'MÜL', orgname: 'KRA' }], ro: [{ name: 'R 112', orgname: 'R 204' }] };
+    expect(classify(substitution as never)).toBeNull();
   });
 
   it('builds a change embed with time, teacher and room', () => {
-    const embed = changeEmbed(scenarioLessons('vertretung')[0]).toJSON();
-    expect(embed.title).toContain('Vertretung');
+    const embed = changeEmbed(scenarioLessons('entfall')[0]).toJSON();
+    expect(embed.title).toContain('Entfall');
     expect(embed.fields?.map((f) => f.name)).toEqual(['Wann', 'Lehrkraft', 'Raum']);
-    expect(embed.fields?.[1].value).toContain('statt KRA');
   });
 
-  it('turns the substitution alert red when a lesson is cancelled', () => {
+  it('turns the alert red when a lesson is cancelled and yellow for EVA only', () => {
     expect(notifyEmbed(scenarioNotify('entfall')).toJSON().color).toBe(0xef4444);
-    expect(notifyEmbed(scenarioNotify('vertretung')).toJSON().color).toBe(0xf59e0b);
+    expect(notifyEmbed(scenarioNotify('eva')).toJSON().color).toBe(0xeab308);
   });
 
   it('formats the evening summary and falls back to plain text without items', () => {

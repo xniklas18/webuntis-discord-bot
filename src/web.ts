@@ -67,7 +67,7 @@ export interface NotifyPayload {
 
 const BASE = '/bot-settings';
 
-const CHANGES = ['entfall', 'vertretung', 'raum'];
+const CHANGES = ['entfall', 'eva'];
 
 /** Structured lines of a notification, cut to sane sizes; anything else is dropped. */
 function cleanItems(value: unknown): NotifyItem[] | undefined {
