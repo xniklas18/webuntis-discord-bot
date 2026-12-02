@@ -4,6 +4,7 @@ import {
 import { Prefs, getLinkedAccount, setHomeworkCompleted, setPrefs } from './userStore';
 import { addDays, dayLabel, dayNumber, getAbsences, getLessons, getOpenHomework, withUntis } from './untisData';
 import { dayText, homeworkText, hwButtons } from './features';
+import { PANEL_BUTTON, handlePanelButton } from './panel';
 
 export const commands = [
   new SlashCommandBuilder().setName('ping').setDescription('Prüft, ob der Bot erreichbar ist.'),
@@ -94,6 +95,11 @@ export async function handleInteraction(interaction: Interaction, client: Client
 
   if (!interaction.isButton()) return;
   const id = interaction.customId;
+
+  if (id === PANEL_BUTTON) {
+    await handlePanelButton(interaction);
+    return;
+  }
 
   if (id.startsWith('pref:')) {
     const key = id.slice(5);

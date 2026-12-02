@@ -17,6 +17,7 @@ import { getLinkedAccount } from './userStore';
 import { NotifyPayload, startUserManagementWeb } from './web';
 import { commands, handleInteraction } from './commands';
 import { startJobs } from './features';
+import { getPanel, listChannels, listGuilds, removePanel, setPanel } from './panel';
 
 // Environment variables
 const SCHOOL = process.env.WEBUNTIS_SCHOOL || '';
@@ -201,7 +202,13 @@ export function resetPreviousState() {
 // Run bot if executed directly
 if (require.main === module) {
   client.login(TOKEN);
-  void startUserManagementWeb(sendOwnerNotification);
+  void startUserManagementWeb(sendOwnerNotification, {
+    guilds: () => listGuilds(client),
+    channels: (guildId) => listChannels(client, guildId),
+    get: getPanel,
+    set: (guildId, channelId) => setPanel(client, guildId, channelId),
+    remove: () => removePanel(client),
+  });
   startJobs(client);
   watchForChanges().catch(() => console.error('WebUntis-Überwachung konnte nicht gestartet werden.'));
 }

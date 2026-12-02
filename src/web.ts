@@ -64,7 +64,18 @@ export interface NotifyPayload {
 
 const BASE = '/bot-settings';
 
-export async function startUserManagementWeb(onNotify?: (payload: NotifyPayload) => Promise<void>): Promise<void> {
+export interface PanelApi {
+  guilds(): Array<{ id: string; name: string }>;
+  channels(guildId: string): Promise<Array<{ id: string; name: string }>>;
+  get(): Promise<{ guildId: string; channelId: string; messageId: string } | null>;
+  set(guildId: string, channelId: string): Promise<{ guildId: string; channelId: string; messageId: string }>;
+  remove(): Promise<void>;
+}
+
+export async function startUserManagementWeb(
+  onNotify?: (payload: NotifyPayload) => Promise<void>,
+  panelApi?: PanelApi
+): Promise<void> {
   const publicBaseUrl = process.env.PUBLIC_BASE_URL?.replace(/\/$/, '');
   const clientId = process.env.DISCORD_CLIENT_ID;
   const clientSecret = process.env.DISCORD_CLIENT_SECRET;
@@ -109,6 +120,35 @@ export async function startUserManagementWeb(onNotify?: (payload: NotifyPayload)
       await setHomeworkCompleted(userId, id as number, done);
       res.json({ ok: true });
     });
+  }
+  if (notifyToken && panelApi) {
+    // Panel-Verwaltung für die Admin-Seite des Schulassistenten
+    const panelLimit = rateLimit({ windowMs: 60 * 1000, limit: 60 });
+    const snowflake = /^\d{5,25}$/;
+    const guard = (handler: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
+      if (!hasToken(req)) { res.status(401).json({ error: 'unauthorized' }); return; }
+      try {
+        await handler(req, res);
+      } catch (error) {
+        res.status(502).json({ error: error instanceof Error ? error.message : 'Fehler' });
+      }
+    };
+    app.get('/internal/guilds', panelLimit, guard(async (_req, res) => { res.json({ guilds: panelApi.guilds() }); }));
+    app.get('/internal/channels', panelLimit, guard(async (req, res) => {
+      const guildId = typeof req.query.guildId === 'string' ? req.query.guildId : '';
+      if (!snowflake.test(guildId)) { res.status(400).json({ error: 'invalid guild' }); return; }
+      res.json({ channels: await panelApi.channels(guildId) });
+    }));
+    app.get('/internal/panel', panelLimit, guard(async (_req, res) => { res.json({ panel: await panelApi.get() }); }));
+    app.post('/internal/panel', panelLimit, express.json({ limit: '10kb' }), guard(async (req, res) => {
+      const { guildId, channelId } = (req.body || {}) as { guildId?: unknown; channelId?: unknown };
+      if (typeof guildId !== 'string' || typeof channelId !== 'string' || !snowflake.test(guildId) || !snowflake.test(channelId)) {
+        res.status(400).json({ error: 'invalid payload' });
+        return;
+      }
+      res.json({ panel: await panelApi.set(guildId, channelId) });
+    }));
+    app.delete('/internal/panel', panelLimit, guard(async (_req, res) => { await panelApi.remove(); res.json({ ok: true }); }));
   }
   if (notifyToken && onNotify) {
     app.post('/internal/notify', rateLimit({ windowMs: 60 * 1000, limit: 30 }), express.json({ limit: '15mb' }), async (req, res) => {
